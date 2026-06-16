@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>보물 찾기 탐험대 3.0</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+    <style>
+        body { background: #f0f9ff; }
+        .room-view {
+            position: relative;
+            width: 100%;
+            height: 400px;
+            background: #fdf6e3;
+            border: 8px solid #d4a373;
+            border-radius: 2rem;
+            overflow: hidden;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        #webcam {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1);
+            opacity: 0.4;
+        }
+        .item {
+            position: absolute;
+            font-size: 3rem;
+            z-index: 10;
+            transition: all 0.5s ease;
+            cursor: pointer;
+            padding: 10px;
+            background: white;
+            border-radius: 1rem;
+            border: 2px solid #d4a373;
+        }
+        .found { transform: scale(1.5) rotate(10deg); filter: drop-shadow(0 0 10px gold); opacity: 0; }
+        #hand-indicator {
+            position: absolute;
+            width: 25px;
+            height: 25px;
+            background: #f87171;
+            border: 3px solid white;
+            border-radius: 50%;
+            z-index: 50;
+            pointer-events: none;
+            display: none;
+            box-shadow: 0 0 10px rgba(0,0,0,0.5);
+        }
+        #turtle {
+            position: absolute;
+            bottom: 10px;
+            left: 10px;
+            font-size: 3rem;
+            z-index: 30;
+            transition: all 1s ease-in-out;
+        }
+        .turtle-home {
+            background: #eef2ff;
+            border: 3px dashed #818cf8;
+            border-radius: 1.5rem;
+            padding: 1rem;
+            margin-top: 1rem;
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+            position: relative;
+        }
+    </style>
+</head>
+<body class="flex flex-col items-center p-4 min-h-screen">
+
+    <header class="text-center mb-4 w-full max-w-2xl">
+        <div class="flex justify-between items-center mb-2">
+            <h1 class="text-2xl font-black text-blue-900">🔍 보물 찾기 탐험대</h1>
+            <div class="text-lg font-bold text-blue-600 bg-white px-4 py-1 rounded-full border-2 border-blue-200">
+                레벨: <span id="levelDisplay">1</span>
+            </div>
+        </div>
+        <div class="bg-yellow-100 p-3 rounded-xl shadow-sm border-2 border-yellow-200">
+            <p class="text-lg font-bold text-blue-800">지금 찾아야 할 보물은? 
+                <span id="targetName" class="px-3 py-1 bg-white rounded-lg border-2 border-blue-400">준비 중...</span>
+            </p>
+        </div>
+    </header>
+
+    <div class="room-view w-full max-w-2xl" id="room">
+        <video id="webcam" playsinline></video>
+        <div id="hand-indicator"></div>
+        <div id="turtle">🐢</div>
+    </div>
+
+    <div class="turtle-home w-full max-w-2xl">
+        <div class="text-4xl">🐢</div>
+        <div class="flex-1">
+            <p class="text-blue-800 font-bold text-lg">어려우면 도움을 요청해봐!</p>
+            <button id="helpBtn" class="mt-2 px-6 py-2 bg-blue-500 text-white font-bold rounded-lg shadow-lg hover:bg-blue-600 transition">
+                도와줘!
+            </button>
+        </div>
+    </div>
+
+    <script>
+        const room = document.getElementById('room');
+        const video = document.getElementById('webcam');
+        const handIndicator = document.getElementById('hand-indicator');
+        const levelDisplay = document.getElementById('levelDisplay');
+        const targetNameDisplay = document.getElementById('targetName');
+        const helpBtn = document.getElementById('helpBtn');
+        const turtle = document.getElementById('turtle');
+        
+        let level = 1;
+        let targetItem;
+        let currentItems = [];
+
+        const itemPool = [
+            { icon: '✏️', name: '연필' }, { icon: '🚗', name: '자동차' }, { icon: '🧸', name: '인형' },
+            { icon: '📖', name: '책' }, { icon: '🧩', name: '블록' }, { icon: '⚽', name: '공' },
+            { icon: '🎨', name: '그림' }, { icon: '🪁', name: '연' }, { icon: '👟', name: '신발' }
+        ];
+
+        const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+        hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.5 });
+        
+        hands.onResults((results) => {
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmark = results.multiHandLandmarks[0][8]; 
+                const x = (1 - landmark.x) * 100;
+                const y = landmark.y * 100;
+                
+                handIndicator.style.display = 'block';
+                handIndicator.style.left = `${x}%`;
+                handIndicator.style.top = `${y}%`;
+                checkCollision(x, y);
+            } else {
+                handIndicator.style.display = 'none';
+            }
+        });
+
+        new Camera(video, { onFrame: async () => await hands.send({image: video}), width: 640, height: 480 }).start();
+
+        function initLevel() {
+            document.querySelectorAll('.item').forEach(el => el.remove());
+            levelDisplay.innerText = level;
+            
+            // 레벨 1: 3개, 레벨 2: 4개... 천천히 증가
+            const itemCount = Math.min(2 + level, 9);
+            const shuffled = [...itemPool].sort(() => Math.random() - 0.5);
+            targetItem = shuffled[0];
+            targetNameDisplay.innerText = targetItem.name;
+            
+            currentItems = shuffled.slice(0, itemCount).map(item => {
+                const el = document.createElement('div');
+                el.className = 'item';
+                el.style.left = `${Math.random() * 70 + 10}%`;
+                el.style.top = `${Math.random() * 50 + 10}%`;
+                el.innerText = item.icon;
+                el.dataset.name = item.name;
+                room.appendChild(el);
+                return { ...item, el };
+            });
+            
+            // 거북이 집으로 복귀
+            turtle.style.position = 'absolute';
+            turtle.style.bottom = '10px';
+            turtle.style.left = '10px';
+        }
+
+        function checkCollision(x, y) {
+            currentItems.forEach(item => {
+                const rect = item.el.getBoundingClientRect();
+                const roomRect = room.getBoundingClientRect();
+                const itemX = (rect.left + rect.width/2 - roomRect.left) / roomRect.width * 100;
+                const itemY = (rect.top + rect.height/2 - roomRect.top) / roomRect.height * 100;
+
+                if (Math.abs(x - itemX) < 15 && Math.abs(y - itemY) < 15) {
+                    if (item.name === targetItem.name) {
+                        item.el.classList.add('found');
+                        setTimeout(() => {
+                            level++;
+                            initLevel();
+                        }, 1000);
+                    }
+                }
+            });
+        }
+
+        helpBtn.onclick = () => {
+            const targetEl = currentItems.find(i => i.name === targetItem.name).el;
+            const rect = targetEl.getBoundingClientRect();
+            const roomRect = room.getBoundingClientRect();
+            
+            const targetX = (rect.left - roomRect.left) / roomRect.width * 100;
+            const targetY = (rect.top - roomRect.top) / roomRect.height * 100;
+            
+            // 거북이 이동
+            turtle.style.position = 'absolute';
+            turtle.style.left = `${targetX}%`;
+            turtle.style.top = `${targetY}%`;
+
+            setTimeout(() => {
+                // 3초 후 집으로 복귀
+                turtle.style.bottom = '10px';
+                turtle.style.left = '10px';
+                turtle.style.top = 'auto';
+            }, 3000);
+        };
+
+        initLevel();
+    </script>
+</body>
+</html>
